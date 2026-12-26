@@ -1,0 +1,6 @@
+{"name":"agent.plan","durationMs":140}
+{"name":"llm.call","durationMs":820,"inputTokens":480,"outputTokens":160,"costUsd":0.004}
+{"name":"tool.search","durationMs":240}
+{"name":"tool.search","durationMs":1900,"error":"timeout after 1900ms"}
+{"name":"llm.call","durationMs":610,"inputTokens":520,"outputTokens":90,"costUsd":0.003}
+{"name":"agent.answer","durationMs":35}
