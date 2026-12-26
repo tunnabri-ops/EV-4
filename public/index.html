@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EV-4 studio — eval + trace lab</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 960px; padding: 0 1rem; line-height: 1.45; }
+  h1 { margin-bottom: .2rem; } .sub { opacity: .75; margin-top: 0; }
+  label { font-weight: 600; display: block; margin: 1rem 0 .3rem; }
+  textarea { width: 100%; min-height: 150px; font-family: ui-monospace, monospace; font-size: .85rem; box-sizing: border-box; }
+  button { margin: 1rem .5rem 0 0; padding: .5rem 1rem; font-size: 1rem; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  th, td { border: 1px solid #8886; padding: .4rem .6rem; text-align: left; }
+  .fail { background: #e5484d22; } .pass { background: #30a46c22; }
+  pre { overflow-x: auto; background: #8882; padding: 1rem; }
+  .big { font-size: 1.5rem; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>EV-4 studio</h1>
+<p class="sub">Score recorded model/agent outputs with deterministic checks. Nothing leaves this machine; no model is called.</p>
+
+<label for="dataset">Dataset (JSON array, JSONL, or CSV)</label>
+<textarea id="dataset">[
+  {"id":"capital","input":"Capital of France?","expected":"Paris","tags":["geo"],
+   "checks":[{"type":"contains","value":"Paris"},{"type":"length","max":80}]},
+  {"id":"json","input":"Return {\"ok\": true}","tags":["format"],
+   "checks":[{"type":"json_valid"},{"type":"json_path","path":"ok","value":true}]},
+  {"id":"maths","input":"17 + 25?","expected":"42","tags":["maths"],
+   "checks":[{"type":"numeric","value":42}]}
+]</textarea>
+
+<label for="outputs">Recorded outputs (JSON object, array, or JSONL)</label>
+<textarea id="outputs">{
+  "capital": {"output": "Paris", "latencyMs": 210, "tokens": 12},
+  "json": {"output": "{\"ok\": true}", "latencyMs": 180, "tokens": 20},
+  "maths": {"output": "17 + 25 = 41", "latencyMs": 150, "tokens": 14}
+}</textarea>
+
+<button id="run">Run eval</button>
+<button id="validate">Validate dataset</button>
+<div id="result" aria-live="polite"></div>
+
+<label for="trace">Trace spans (JSONL, optional)</label>
+<textarea id="trace">{"name":"llm.call","durationMs":820,"tokens":640,"costUsd":0.004}
+{"name":"tool.search","durationMs":240}
+{"name":"tool.search","durationMs":1900,"error":"timeout"}</textarea>
+<button id="traceBtn">Summarise trace</button>
+<div id="traceResult" aria-live="polite"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function post(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+}
+
+$("run").addEventListener("click", async () => {
+  const box = $("result");
+  box.textContent = "Scoring…";
+  try {
+    const { run } = await post("/api/run", { dataset: $("dataset").value, outputs: $("outputs").value, name: "studio run" });
+    const rows = run.cases.map((c) => {
+      const failed = c.missing ? "missing output"
+        : c.checks.filter((x) => !x.pass).map((x) => x.type + ": " + x.detail).join("; ") || "—";
+      return `<tr class="${c.pass ? "pass" : "fail"}"><td>${esc(c.id)}</td><td>${c.pass ? "pass" : "FAIL"}</td><td>${c.score}</td><td>${esc(failed)}</td></tr>`;
+    }).join("");
+    box.innerHTML = `<p class="big">${run.summary.passed}/${run.summary.cases} passed (${Math.round(run.summary.passRate * 1000) / 10}%)</p>
+      <p>Mean score ${run.summary.meanScore} · latency p50 ${run.summary.latencyMs.p50 ?? "—"} ms · p95 ${run.summary.latencyMs.p95 ?? "—"} ms · tokens ${run.summary.totalTokens} · cost $${run.summary.totalCostUsd}</p>
+      <table><thead><tr><th>Case</th><th>Result</th><th>Score</th><th>Failed checks</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } catch (err) { box.textContent = "Error: " + err.message; }
+});
+
+$("validate").addEventListener("click", async () => {
+  const box = $("result");
+  try {
+    const result = await post("/api/validate", { dataset: $("dataset").value });
+    box.innerHTML = `<pre>${esc(JSON.stringify(result, null, 2))}</pre>`;
+  } catch (err) { box.textContent = "Error: " + err.message; }
+});
+
+$("traceBtn").addEventListener("click", async () => {
+  const box = $("traceResult");
+  try {
+    const summary = await post("/api/trace", { trace: $("trace").value });
+    box.innerHTML = `<pre>${esc(JSON.stringify(summary, null, 2))}</pre>`;
+  } catch (err) { box.textContent = "Error: " + err.message; }
+});
+</script>
+</body>
+</html>
